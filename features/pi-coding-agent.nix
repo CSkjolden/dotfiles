@@ -27,7 +27,7 @@ in
         ${pkgs.jq}/bin/jq --argjson pkgs '${builtins.toJSON piPackages}' \
           '.packages = ((.packages // []) + $pkgs | unique)
            | .defaultProvider = (.defaultProvider // "omlx")
-           | .defaultModel = (.defaultModel // "Qwen3.6-35B-A3B-oQ4e-mtp")
+           | .defaultModel = (.defaultModel // "Inkling-2-Mini-oQ4e-mtp")
            | .defaultThinkingLevel = (.defaultThinkingLevel // "medium")
            | del(.defaultTools)
            | .thinkingBudgets = ({ minimal: 512, low: 1024, medium: 2048, high: 8192 } * (.thinkingBudgets // {}))' \
@@ -65,6 +65,28 @@ in
           api = "openai-completions";
           apiKey = "omlx"; # dummy key; local server ignores it
           models = [
+            {
+              id = "Inkling-2-Mini-oQ4e-mtp";
+              name = "Inkling 2 Mini (Mac Studio)";
+              reasoning = true;
+              input = [ "text" "image" ];
+              contextWindow = 122880; # 120 Ki tokens (60 x 2048-token blocks; leaves headroom below oMLX's 150k cap)
+              maxTokens = 32768;
+              thinkingLevelMap = {
+                off = "none";
+                minimal = "minimal";
+                low = "low";
+                medium = "medium";
+                high = "high";
+                xhigh = "xhigh";
+                max = "max";
+              };
+              compat = {
+                thinkingFormat = "openai";
+                supportsReasoningEffort = true;
+                thinkingTokenBudgetField = "thinking_budget";
+              };
+            }
             {
               id = "Qwen3.6-35B-A3B-oQ4e-mtp";
               name = "Qwen 3.6 35B-A3B (Mac Studio)";

@@ -20,13 +20,56 @@ let
     fi
   '';
 
+  switchScript = pkgs.writeShellScriptBin "omlx-switch" ''
+    set -euo pipefail
+    base="http://127.0.0.1:${toString cfg.port}"
+    auth_args=()
+    if [ -r "${apiKeyPath}" ]; then
+      auth_args=(-H "Authorization: Bearer $(cat "${apiKeyPath}")")
+    fi
+
+    if [ $# -lt 1 ]; then
+      echo "Usage: omlx-switch <model-id>"
+      echo "Available models:"
+      curl -sf "''${auth_args[@]}" "$base/v1/models" | ${pkgs.jq}/bin/jq -r '.data[].id' | sed 's/^/  - /'
+      exit 0
+    fi
+
+    target="$1"
+    echo "Switching oMLX to $target (evicting any idle unpinned model)..."
+    payload="$(${pkgs.jq}/bin/jq -nc --arg model "$target" \
+      '{model: $model, messages: [{role: "user", content: "ok"}], max_tokens: 1}')"
+    curl -sf "''${auth_args[@]}" \
+      -H "Content-Type: application/json" \
+      -d "$payload" \
+      "$base/v1/chat/completions" >/dev/null
+    echo "Ready: $target is loaded in unified memory."
+  '';
+
   omlxPython = "/opt/homebrew/opt/omlx/libexec/bin/python";
+  proxyCfg = cfg.voicePriorityProxy;
+  omlxHost = if proxyCfg.enable then "127.0.0.1" else aiCfg.host;
+  omlxPort = if proxyCfg.enable then proxyCfg.backendPort else cfg.port;
+  omlxMaxConcurrent =
+    if proxyCfg.enable
+    then cfg.maxConcurrentRequests + proxyCfg.voiceSlots
+    else cfg.maxConcurrentRequests;
+
+  omlxProxy = pkgs.runCommand "omlx-proxy" {
+    nativeBuildInputs = [ pkgs.go ];
+  } ''
+    mkdir -p $out/bin
+    export GOCACHE=$TMPDIR/go-cache
+    export GOPATH=$TMPDIR/go
+    export HOME=$TMPDIR
+    CGO_ENABLED=0 ${pkgs.go}/bin/go build -trimpath -ldflags="-s -w" -o $out/bin/omlx-proxy ${./omlx_proxy.go}
+  '';
 
   omlxServeArgs =
     [
       "serve"
-      "--host" aiCfg.host
-      "--port" (toString cfg.port)
+      "--host" omlxHost
+      "--port" (toString omlxPort)
       "--headless"
       "--model-dir" modelsDir
       "--paged-ssd-cache-dir" kvCacheDir
@@ -36,7 +79,7 @@ let
     ++ lib.optional (cfg.hotCacheGb > 0) "--hot-cache-write-through"
     ++ [
       "--initial-cache-blocks" (toString cfg.initialCacheBlocks)
-      "--max-concurrent-requests" (toString cfg.maxConcurrentRequests)
+      "--max-concurrent-requests" (toString omlxMaxConcurrent)
     ]
     ++ (if cfg.memoryGuardGb != null
         then [ "--memory-guard-gb" (toString cfg.memoryGuardGb) ]
@@ -89,7 +132,7 @@ let
       prefill_min_chunk_tokens = 32;
     };
     scheduler = {
-      max_concurrent_requests = cfg.maxConcurrentRequests;
+      max_concurrent_requests = omlxMaxConcurrent;
       chunked_prefill = true;
       decode_fairness = true;
       prefill_priority = "context";
@@ -130,23 +173,42 @@ let
 
   defaultModelName = if cfg.defaultModel != null then builtins.baseNameOf cfg.defaultModel else null;
   pinnedNames = map builtins.baseNameOf cfg.pinnedModels;
-  allModelNames = lib.unique ((map builtins.baseNameOf cfg.models) ++ pinnedNames);
+  normalizedModelSettings = lib.mapAttrs' (k: v: lib.nameValuePair (builtins.baseNameOf k) v) cfg.modelSettings;
+  allModelNames = lib.unique (
+    (map builtins.baseNameOf cfg.models)
+    ++ pinnedNames
+    ++ (builtins.attrNames normalizedModelSettings)
+  );
+
+  sharedModelDefaults = {
+    max_context_window = cfg.maxContextWindow;
+    max_tool_result_tokens = cfg.maxToolResultTokens;
+    thinking_budget_enabled = cfg.thinkingBudgetTokens != null;
+    thinking_budget_tokens = cfg.thinkingBudgetTokens;
+    a8_prefill_enabled = false;
+  };
+
+  legacyDefaultModelDefaults = sharedModelDefaults // {
+    mtp_enabled = true;
+    mtp_adaptive_max_depth = 5;
+    turboquant_kv_enabled = true;
+    turboquant_kv_scheme = "affine8";
+    turboquant_kv_bits = 8.0;
+    turboquant_skip_last = true;
+  };
 
   pinnedModelRecords = lib.genAttrs allModelNames (name:
-    { is_pinned = builtins.elem name pinnedNames; }
-    // lib.optionalAttrs (name == defaultModelName) {
-      is_default = true;
-      mtp_enabled = true;
-      mtp_adaptive_max_depth = 5;
-      max_context_window = cfg.maxContextWindow;
-      max_tool_result_tokens = cfg.maxToolResultTokens;
-      thinking_budget_enabled = cfg.thinkingBudgetTokens != null;
-      thinking_budget_tokens = cfg.thinkingBudgetTokens;
-      a8_prefill_enabled = false;
-      turboquant_kv_enabled = true;
-      turboquant_kv_scheme = "affine8";
-      turboquant_kv_bits = 8.0;
-      turboquant_skip_last = true;
+    let
+      hasCustomProfile = builtins.hasAttr name normalizedModelSettings;
+      customProfile = normalizedModelSettings.${name} or { };
+      baseProfile =
+        if hasCustomProfile then sharedModelDefaults // customProfile
+        else if name == defaultModelName then legacyDefaultModelDefaults
+        else { };
+    in
+    baseProfile // {
+      is_pinned = builtins.elem name pinnedNames;
+      is_default = name == defaultModelName;
     }
   );
 
@@ -256,6 +318,30 @@ in
       default = { };
       description = "Additional settings deep-merged into ~/.omlx/settings.json.";
     };
+
+    modelSettings = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.attrsOf lib.types.anything);
+      default = { };
+      description = "Per-model profile settings merged into ~/.omlx/model_settings.json, keyed by Hugging Face repo ID or model basename.";
+    };
+
+    voicePriorityProxy = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Run a lightweight Go priority proxy on `port` in front of oMLX so X-Priority: voice requests bypass the coding queue into reserved oMLX slots.";
+      };
+      backendPort = lib.mkOption {
+        type = lib.types.port;
+        default = 8005;
+        description = "Internal localhost port for oMLX when voicePriorityProxy is enabled.";
+      };
+      voiceSlots = lib.mkOption {
+        type = lib.types.int;
+        default = 1;
+        description = "Extra concurrent slots reserved in oMLX for voice-priority requests.";
+      };
+    };
   };
 
   config = lib.mkIf (aiCfg.enable && cfg.enable) {
@@ -278,7 +364,25 @@ in
 
     environment.systemPackages = [
       tokenScript
-    ];
+      switchScript
+    ] ++ lib.optional proxyCfg.enable omlxProxy;
+
+    launchd.daemons.omlx-proxy = lib.mkIf proxyCfg.enable {
+      serviceConfig = {
+        Label = "ai.omlx.proxy";
+        UserName = user;
+        ProgramArguments = [ "${omlxProxy}/bin/omlx-proxy" ];
+        RunAtLoad = true;
+        KeepAlive = true;
+        StandardOutPath = "/var/log/omlx-proxy.log";
+        StandardErrorPath = "/var/log/omlx-proxy.log";
+        EnvironmentVariables = {
+          OMLX_PROXY_LISTEN = "${aiCfg.host}:${toString cfg.port}";
+          OMLX_PROXY_BACKEND = "http://127.0.0.1:${toString proxyCfg.backendPort}";
+          OMLX_PROXY_CODING_CONCURRENCY = toString cfg.maxConcurrentRequests;
+        };
+      };
+    };
 
     launchd.daemons.omlx = {
       serviceConfig = {
@@ -384,6 +488,11 @@ in
       rm -f "/Users/${user}/Library/LaunchAgents/sh.brew.omlx.plist"
 
       /bin/launchctl kickstart -k system/ai.omlx.server || true
+      ${lib.optionalString proxyCfg.enable ''
+        touch /var/log/omlx-proxy.log
+        chown ${user}:staff /var/log/omlx-proxy.log
+        /bin/launchctl kickstart -k system/ai.omlx.proxy || true
+      ''}
     '';
   };
 }

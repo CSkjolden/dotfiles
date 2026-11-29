@@ -1,8 +1,16 @@
 { ... }:
 {
-  homebrew.casks = [
-    "rustrover" # Jetbrains IDE for Rust
-  ];
+  homebrew = {
+    casks = [
+      "rustrover" # Jetbrains IDE for Rust
+    ];
+    brews = [
+      {
+        name = "rust";
+        link = false; # Keep Homebrew's rust unlinked so it never shadows rustup
+      }
+    ];
+  };
 
   home-manager.sharedModules = [
     ({ pkgs, lib, ... }:
@@ -53,6 +61,11 @@
 
         # Binaries from manual `cargo install` runs land here.
         home.sessionPath = [ "$HOME/.cargo/bin" ];
+
+        # Ensure cargo/rustup binaries take precedence over /opt/homebrew/bin
+        programs.zsh.profileExtra = lib.mkAfter ''
+          [ -d "$HOME/.cargo/bin" ] && export PATH="$HOME/.cargo/bin:$PATH"
+        '';
 
         # Native rust and rustup toolchain for flutter_rust_bridge_codegen and other Rust tools
         home.activation.rustupToolchains = lib.hm.dag.entryAfter [ "writeBoundary" ] ''

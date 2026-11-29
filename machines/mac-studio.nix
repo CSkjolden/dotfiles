@@ -27,7 +27,7 @@
         "Jundot/Qwen3.6-35B-A3B-oQ4e-mtp"
       ];
       # Pin only the tiny 2.5 GiB SystemOne intent router; leave large LLMs unpinned so
-      # idle_timeout_seconds = 0 keeps the active LLM resident while LRU eviction auto-swaps on demand.
+      # idle_timeout_seconds = null keeps the active LLM resident while LRU eviction auto-swaps on demand.
       pinnedModels = [
         "Jundot/d3-nano-oQ8e"
       ];

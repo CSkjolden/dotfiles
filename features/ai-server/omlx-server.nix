@@ -154,7 +154,7 @@ let
       allow_unauthenticated_inference = cfg.allowUnauthenticatedInference;
     };
     idle_timeout = {
-      idle_timeout_seconds = -1;
+      idle_timeout_seconds = null;
     };
     integrations = {
       markitdown_enabled = true;

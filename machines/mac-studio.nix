@@ -17,7 +17,7 @@
       port = 8000; # Metal GPU: Inkling 2 Mini + Qwen 3.6 35B-A3B + d3-nano
       maxConcurrentRequests = 1;
       voicePriorityProxy.enable = true; # Proxy on :8000 -> oMLX on :8005 (1 coding slot + 1 reserved voice slot)
-      maxContextWindow = 153600; # 150 Ki tokens (75 x 2048-token paged cache blocks)
+      maxContextWindow = 204800; # 200 Ki tokens (100 x 2048-token paged cache blocks)
       thinkingBudgetTokens = 2048; # Default fallback cap (>99th percentile of normal coding turns)
       maxToolResultTokens = 8192; # Truncate individual runaway tool outputs at line boundary with <truncated/> tag
       defaultModel = "mlx-community/Inkling-2-Mini-oQ4e-mtp";
@@ -26,15 +26,13 @@
         "mlx-community/Inkling-2-Mini-oQ4e-mtp"
         "Jundot/Qwen3.6-35B-A3B-oQ4e-mtp"
       ];
-      # Pin only the tiny 2.5 GiB SystemOne intent router; leave large LLMs unpinned so
-      # idle_timeout_seconds = null keeps the active LLM resident while LRU eviction auto-swaps on demand.
-      pinnedModels = [
-        "Jundot/d3-nano-oQ8e"
-      ];
+      # Leave all models unpinned: LRU eviction auto-swaps on demand while
+      # idle_timeout_seconds = null keeps the active LLM resident. Unpinning d3-nano frees 2.6 GB wired RAM.
+      pinnedModels = [ ];
       modelSettings = {
         "mlx-community/Inkling-2-Mini-oQ4e-mtp" = {
           mtp_enabled = true;
-          mtp_adaptive_max_depth = null; # Let DSpark use its full block_size=8 (up to 7 draft tokens)
+          mtp_adaptive_max_depth = 4; # Depths 1-3 capture 99.2% of accepted tokens; cap at 4 to eliminate dead draft passes
           turboquant_kv_enabled = false; # Inkling 2 requires dense BF16 KV attention
           thinking_budget_enabled = true;
           thinking_budget_tokens = 4096; # Safety cap; primary reasoning control is reasoning_effort
@@ -53,7 +51,8 @@
         };
       };
       memoryGuardGb = 34.0;
-      hotCacheGb = 2;
+      hotCacheGb = 0; # Rely on NVMe SSD (~6ms restore) + OS page cache; reclaims 2 GB wired RAM for deep prefill headroom
+      initialCacheBlocks = 96; # Pre-allocate 96 blocks (~196k tokens) upfront to prevent Metal heap fragmentation
     };
 
     stt = {

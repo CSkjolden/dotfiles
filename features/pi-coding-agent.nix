@@ -6,7 +6,6 @@ let
     "npm:@juicesharp/rpiv-ask-user-question@2.15.0"
     "npm:@juicesharp/rpiv-todo@2.15.0"
     "npm:pi-subagents@0.88.0"
-    "npm:@sting8k/pi-vcc@0.11.2"
   ];
 in
 {
@@ -25,37 +24,30 @@ in
         mkdir -p "$(dirname "$settings")"
         [ -f "$settings" ] || echo '{}' > "$settings"
         ${pkgs.jq}/bin/jq --argjson pkgs '${builtins.toJSON piPackages}' \
-          '.packages = ((.packages // []) + $pkgs | unique)
+          '.packages = ((.packages // []) - ["npm:@sting8k/pi-vcc@0.11.2"] + $pkgs | unique)
            | .defaultProvider = (.defaultProvider // "omlx")
            | .defaultModel = (.defaultModel // "Inkling-2-Mini-oQ4e-mtp")
-           | .defaultThinkingLevel = (.defaultThinkingLevel // "medium")
+           | .defaultThinkingLevel = "low"
            | del(.defaultTools)
-           | .thinkingBudgets = ({ minimal: 512, low: 1024, medium: 2048, high: 8192 } * (.thinkingBudgets // {}))' \
+           | .thinkingBudgets = ((.thinkingBudgets // {}) * { minimal: 512, low: 1024, medium: 2048, high: 4096 })
+           | .keepRecentTokens = 50000
+           | .reserveTokens = 20000' \
           "$settings" > "$settings.tmp" \
           && mv "$settings.tmp" "$settings"
       '';
 
-      # Global user-level instructions (~110 tokens) loaded into every Pi session.
+      # Global user-level instructions (~160 tokens) loaded into every Pi session.
       home.file.".pi/agent/AGENTS.md".text = ''
+        - BIAS FOR ACTION: Make at most 3 exploratory read/search calls before you must make a concrete file edit or test run. Formulate a hypothesis and edit code; never explore in circles.
+        - ONE DELIVERABLE AT A TIME: When given a multi-step task, pick ONE concrete deliverable, implement it, verify with tests, and move on. Never try to solve all deliverables in your head before writing code.
+        - MINIMAL THINKING ON PROBING: When executing routine search, read, or status commands, keep thinking under 50 words. Save deep reasoning only for designing complex logic or debugging test failures.
+        - TRUST DISK OVER MEMORY: Your source of truth is the current workspace on disk (`git status` and `git diff`), not old conversation turns. Never spend turns trying to recall old history.
         - Search with `rg -n` before reading large files; use `read` with `offset` and `limit` instead of reading whole files over 200 lines.
-        - Before re-reading a file you already read this session, try `vcc_recall` or `rg -n` for the specific symbol.
         - Use unescaped `|` for alternation in `rg` (`rg -n "foo|bar"`), never `\|`.
         - For `edit`, always pass `path` as a top-level parameter (`{"path": "...", "edits": [{"oldText": "...", "newText": "..."}]}`), never inside `edits[]`.
         - Pass quiet flags (`-q` / `--quiet`) to test and build runners, and pipe large command outputs (`git diff`, `git log`) through `rg`, `head`, or `tail`.
         - Never stage, diff, or list generated build or dependency directories.
       '';
-
-      # No-LLM compaction: no summarization prompt reaches the model server,
-      # so only the unavoidable prefix rewrite at a cut can miss the KV cache.
-      home.file.".pi/agent/pi-vcc-config.json".source = (pkgs.formats.json { }).generate "pi-vcc-config.json" {
-        overrideDefaultCompaction = true;
-        smartKeepTail = true;
-        continueAfterThresholdCompact = true;
-        debug = false;
-        skipForProviders = [ ];
-        skipCustomTypes = [ ];
-        trackCommands = [ "cargo" "docker" "just" "darwin-rebuild" "git" ];
-      };
 
       home.file.".pi/agent/models.json".source = (pkgs.formats.json { }).generate "pi-models.json" {
         "$schema" = "https://pi.dev/schemas/models.schema.json";
@@ -70,7 +62,7 @@ in
               name = "Inkling 2 Mini (Mac Studio)";
               reasoning = true;
               input = [ "text" "image" ];
-              contextWindow = 122880; # 120 Ki tokens (60 x 2048-token blocks; leaves headroom below oMLX's 150k cap)
+              contextWindow = 180224; # 180 Ki tokens (88 x 2048-token blocks; aligns with oMLX's 96 pre-allocated initial cache blocks)
               maxTokens = 32768;
               thinkingLevelMap = {
                 off = "none";

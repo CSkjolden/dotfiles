@@ -26,7 +26,7 @@ in
         ${pkgs.jq}/bin/jq --argjson pkgs '${builtins.toJSON piPackages}' \
           '.packages = ((.packages // []) - ["npm:@sting8k/pi-vcc@0.11.2"] + $pkgs | unique)
            | .defaultProvider = (.defaultProvider // "omlx")
-           | .defaultModel = (.defaultModel // "Inkling-2-Mini-oQ4e-mtp")
+           | .defaultModel = "Inkling-2-Mini-Prime-oQ4e-mtp"
            | .defaultThinkingLevel = "low"
            | del(.defaultTools)
            | .thinkingBudgets = ((.thinkingBudgets // {}) * { minimal: 512, low: 1024, medium: 2048, high: 4096 })
@@ -57,6 +57,50 @@ in
           api = "openai-completions";
           apiKey = "omlx"; # dummy key; local server ignores it
           models = [
+            {
+              id = "Inkling-2-Mini-Prime-oQ4e-mtp";
+              name = "Inkling 2 Mini Prime v1.1 (Mac Studio)";
+              reasoning = true;
+              input = [ "text" "image" ];
+              contextWindow = 180224; # 180 Ki tokens (88 x 2048-token blocks; aligns with oMLX's 96 pre-allocated initial cache blocks)
+              maxTokens = 32768;
+              thinkingLevelMap = {
+                off = "none";
+                minimal = "minimal";
+                low = "low";
+                medium = "medium";
+                high = "high";
+                xhigh = "xhigh";
+                max = "max";
+              };
+              compat = {
+                thinkingFormat = "openai";
+                supportsReasoningEffort = true;
+                thinkingTokenBudgetField = "thinking_budget";
+              };
+            }
+            {
+              id = "Inkling-2-Mini-Unbound-v3-oQ4e-mtp";
+              name = "Inkling 2 Mini Unbound v3 (Mac Studio)";
+              reasoning = true;
+              input = [ "text" "image" ];
+              contextWindow = 180224; # 180 Ki tokens (88 x 2048-token blocks; aligns with oMLX's 96 pre-allocated initial cache blocks)
+              maxTokens = 32768;
+              thinkingLevelMap = {
+                off = "none";
+                minimal = "minimal";
+                low = "low";
+                medium = "medium";
+                high = "high";
+                xhigh = "xhigh";
+                max = "max";
+              };
+              compat = {
+                thinkingFormat = "openai";
+                supportsReasoningEffort = true;
+                thinkingTokenBudgetField = "thinking_budget";
+              };
+            }
             {
               id = "Inkling-2-Mini-oQ4e-mtp";
               name = "Inkling 2 Mini (Mac Studio)";

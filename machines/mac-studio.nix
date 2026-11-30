@@ -20,16 +20,27 @@
       maxContextWindow = 204800; # 200 Ki tokens (100 x 2048-token paged cache blocks)
       thinkingBudgetTokens = 2048; # Default fallback cap (>99th percentile of normal coding turns)
       maxToolResultTokens = 8192; # Truncate individual runaway tool outputs at line boundary with <truncated/> tag
-      defaultModel = "mlx-community/Inkling-2-Mini-oQ4e-mtp";
+      defaultModel = "mike2307/Inkling-2-Mini-Prime-oQ4e-mtp";
       models = [
         "Jundot/d3-nano-oQ8e"
+        "mike2307/Inkling-2-Mini-Prime-oQ4e-mtp"
         "mlx-community/Inkling-2-Mini-oQ4e-mtp"
+        "Aule14/Inkling-2-Mini-Unbound-v3-oQ4e-mtp"
         "Jundot/Qwen3.6-35B-A3B-oQ4e-mtp"
       ];
       # Leave all models unpinned: LRU eviction auto-swaps on demand while
       # idle_timeout_seconds = null keeps the active LLM resident. Unpinning d3-nano frees 2.6 GB wired RAM.
       pinnedModels = [ ];
       modelSettings = {
+        "mike2307/Inkling-2-Mini-Prime-oQ4e-mtp" = {
+          mtp_enabled = true;
+          mtp_adaptive_max_depth = 4;
+          turboquant_kv_enabled = false;
+          thinking_budget_enabled = true;
+          thinking_budget_tokens = 4096;
+          loopcd_enabled = false;
+          loopcd_skip_thinking = true;
+        };
         "mlx-community/Inkling-2-Mini-oQ4e-mtp" = {
           mtp_enabled = true;
           mtp_adaptive_max_depth = 4; # Depths 1-3 capture 99.2% of accepted tokens; cap at 4 to eliminate dead draft passes
@@ -37,6 +48,15 @@
           thinking_budget_enabled = true;
           thinking_budget_tokens = 4096; # Safety cap; primary reasoning control is reasoning_effort
           loopcd_enabled = false; # Set true (+ loopcd_skip_thinking = true) to trade speed for accuracy
+          loopcd_skip_thinking = true;
+        };
+        "Aule14/Inkling-2-Mini-Unbound-v3-oQ4e-mtp" = {
+          mtp_enabled = true;
+          mtp_adaptive_max_depth = 4;
+          turboquant_kv_enabled = false;
+          thinking_budget_enabled = true;
+          thinking_budget_tokens = 4096;
+          loopcd_enabled = false;
           loopcd_skip_thinking = true;
         };
         "Jundot/Qwen3.6-35B-A3B-oQ4e-mtp" = {

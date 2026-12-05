@@ -124,11 +124,11 @@ in
               };
             }
             {
-              id = "Qwen3.6-35B-A3B-oQ4e-mtp";
-              name = "Qwen 3.6 35B-A3B (Mac Studio)";
+              id = "Qwen4-35B-A3B-oQ4e-mtp";
+              name = "Qwen 4 35B-A3B (Mac Studio)";
               reasoning = true;
               input = [ "text" "image" ];
-              contextWindow = 122880; # 120 Ki tokens (60 x 2048-token blocks; leaves ~95k working room above Paseo's ~25k base prompt while compacting well below oMLX's 150k cap)
+              contextWindow = 225280; # 220 Ki tokens (110 x 2048-token blocks; leaves 36k headroom below oMLX's 256k cap)
               maxTokens = 32768;
               compat = {
                 thinkingFormat = "chat-template";

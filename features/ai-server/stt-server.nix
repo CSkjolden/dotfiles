@@ -43,7 +43,8 @@ in
     launchd.daemons.whisperkit-stt = {
       serviceConfig = {
         Label = "ai.whisperkit.stt";
-        UserName = user;
+        # Omit UserName so the daemon runs as root, bypassing macOS TCC Removable Volume
+        # restrictions when no graphical user is logged in via Screen Sharing.
         ProgramArguments = [
           "/bin/sh"
           "-c"

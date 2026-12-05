@@ -1,6 +1,7 @@
-{ config, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 let
   user = config.system.primaryUser;
+  radioCfg = config.hardware.macStudio;
 
   # Consumer / GUI / telemetry User LaunchAgents that load even in Background (SSH) sessions
   disabledUserAgents = [
@@ -39,9 +40,7 @@ let
     "com.apple.amp.mediasharingd"
     "com.apple.itunescloudd"
 
-    # Spotlight User Agents
-    "com.apple.Spotlight"
-    "com.apple.corespotlightd"
+    # Spotlight Background Indexers (Keep Spotlight.app & corespotlightd enabled for Screen Sharing Cmd+Space search)
     "com.apple.corespotlightservice"
     "com.apple.managedcorespotlightd"
     "com.apple.spotlightknowledged"
@@ -50,9 +49,11 @@ let
     "com.apple.searchtoold"
     "com.apple.mdworker.mail"
 
-    # Widgets, Weather, News, HomeKit & Game Center
+    # Widgets, Weather, Stocks, News, HomeKit & Game Center
     "com.apple.chronod"
     "com.apple.weatherd"
+    "com.apple.weather.widget"
+    "com.apple.StocksKitService"
     "com.apple.newsd"
     "com.apple.homed"
     "com.apple.homeenergyd"
@@ -78,7 +79,30 @@ let
     "com.apple.inputanalyticsd"
     "com.apple.ap.adprivacyd"
     "com.apple.ap.promotedcontentd"
-  ];
+
+    # Contacts, Reminders & CloudKit Sync Daemons (unneeded on headless AI server)
+    "com.apple.contactsd"
+    "com.apple.contacts.donation-agent"
+    "com.apple.contacts.postersyncd"
+    "com.apple.remindd"
+    "com.apple.cloudd"
+    "com.apple.cloudsettingssyncagent"
+    "com.apple.icloud.findmydeviced.findmydevice-user-agent"
+    "com.apple.icloud.searchpartyuseragent"
+    "com.apple.icloudmailagent"
+    "com.apple.icloudwebd"
+    "com.apple.spindump_agent"
+    "com.apple.sharingd"
+    "com.apple.appstoreagent"
+
+    # iMessage persistence, Location services, Screen recording & Marketing tips (unneeded on headless server)
+    "com.apple.imdpersistence.IMDPersistenceAgent"
+    "com.apple.geod"
+    "com.apple.replayd"
+    "com.apple.noticeboard.agent"
+    "com.apple.universalaccessd"
+    "com.apple.familycircled"
+  ] ++ lib.optional (!radioCfg.wifi.enable) "com.apple.wifi.WiFiAgent";
 
   # System LaunchDaemons unnecessary on a dedicated headless inference server
   disabledSystemDaemons = [
@@ -92,7 +116,12 @@ let
     "com.apple.triald.system"
     "com.apple.spindump"
     "com.apple.tailspind"
-  ];
+    "com.apple.noticeboard.state"
+    "com.apple.AppSSODaemon"
+    "com.apple.mobileassetd"
+    "com.apple.threadradiod"
+    "com.apple.coreduetd"
+  ] ++ lib.optional (!radioCfg.wifi.enable) "com.apple.airportd";
 
   # Process names of bloat agents to terminate if already running
   bloatProcessNames = [
@@ -117,11 +146,10 @@ let
     "biomed"
     "suggestd"
     "triald"
-    "corespotlightd"
     "spotlightknowledged"
-    "Spotlight"
     "chronod"
     "WeatherWidget"
+    "StocksKitService"
     "PhotosReliveWidget"
     "weatherd"
     "newsd"
@@ -129,13 +157,43 @@ let
     "gamed"
     "com.apple.Safari.SafeBrowsing.Service"
     "analyticsd"
-  ];
+    "contactsd"
+    "remindd"
+    "cloudd"
+    "spindump"
+    "sharingd"
+    "appstoreagent"
+    "IMDPersistenceAgent"
+    "geod"
+    "replayd"
+    "nbagent"
+    "universalaccessd"
+    "AppSSODaemon"
+    "mobileassetd"
+    "familycircled"
+    "threadradiod"
+    "coreduetd"
+  ] ++ lib.optionals (!radioCfg.wifi.enable) [ "WiFiAgent" "airportd" ];
 in
 {
-  # Headless Mac Studio server configuration and kernel optimizations
+  options.hardware.macStudio = {
+    wifi.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Enable Wi-Fi radio on Mac Studio (false powers off en1 and disables Wi-Fi daemons).";
+    };
+    bluetooth.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Enable Bluetooth radio on Mac Studio (false powers off Bluetooth via blueutil).";
+    };
+  };
 
-  # Pure ARM64 server: skip Intel Homebrew prefix and Rosetta 2 translation daemon (oahd)
-  nix-homebrew.enableRosetta = false;
+  config = {
+    # Headless Mac Studio server configuration and kernel optimizations
+
+    # Pure ARM64 server: skip Intel Homebrew prefix and Rosetta 2 translation daemon (oahd)
+    nix-homebrew.enableRosetta = false;
 
   # Disable Touch ID for sudo to prevent PAM authorization hangs during SSH sessions
   security.pam.services.sudo_local.touchIdAuth = false;
@@ -201,6 +259,9 @@ in
 
       # Never reopen apps/windows after reboot
       "com.apple.loginwindow".TALLogoutSavesState = false;
+
+      # Disable desktop and notification center widgets
+      "com.apple.widgets".widgetView = false;
     };
 
     CustomSystemPreferences = {
@@ -215,6 +276,44 @@ in
 
   # Convenient authenticated reboot & memory diagnostic helpers
   environment.systemPackages = [
+    pkgs.blueutil
+
+    (pkgs.writeShellScriptBin "studio-radio" ''
+      set -euo pipefail
+      action="''${1:-status}"
+
+      case "$action" in
+        off)
+          echo "Disabling Wi-Fi (en1)..."
+          /usr/sbin/networksetup -setairportpower en1 off 2>/dev/null || true
+          echo "Disabling Bluetooth..."
+          ${pkgs.blueutil}/bin/blueutil -p 0 2>/dev/null || true
+          echo "Wi-Fi and Bluetooth are OFF."
+          ;;
+        on)
+          echo "Enabling Wi-Fi (en1)..."
+          /usr/sbin/networksetup -setairportpower en1 on 2>/dev/null || true
+          echo "Enabling Bluetooth..."
+          ${pkgs.blueutil}/bin/blueutil -p 1 2>/dev/null || true
+          echo "Wi-Fi and Bluetooth are ON."
+          ;;
+        status)
+          echo "--- Radio Status ---"
+          /usr/sbin/networksetup -getairportpower en1 2>/dev/null || true
+          echo -n "Bluetooth Power: "
+          if [ "$(${pkgs.blueutil}/bin/blueutil -p 2>/dev/null)" = "1" ]; then
+            echo "On"
+          else
+            echo "Off"
+          fi
+          ;;
+        *)
+          echo "Usage: studio-radio [on|off|status]"
+          exit 1
+          ;;
+      esac
+    '')
+
     (pkgs.writeShellScriptBin "studio-reboot" ''
       set -euo pipefail
       if [ "$(/usr/bin/fdesetup isactive 2>/dev/null)" = "true" ]; then
@@ -292,11 +391,29 @@ in
     # 2. Remote Access: Ensure SSH daemon is enabled
     /usr/sbin/systemsetup -setremotelogin on || true
 
-    # 3. Developer Tools: Authorize debuggers/profilers and add user to _developer group without GUI prompts
+    # 3. Radio Power Control:
+    if [ "${if radioCfg.wifi.enable then "1" else "0"}" = "1" ]; then
+      /usr/sbin/networksetup -setairportpower en1 on 2>/dev/null || true
+    else
+      /usr/sbin/networksetup -setairportpower en1 off 2>/dev/null || true
+    fi
+
+    if [ "${if radioCfg.bluetooth.enable then "1" else "0"}" = "1" ]; then
+      ${pkgs.blueutil}/bin/blueutil -p 1 2>/dev/null || true
+    else
+      ${pkgs.blueutil}/bin/blueutil -p 0 2>/dev/null || true
+    fi
+
+    # 4. Network Tuning: Disable TCP delayed ACK for zero-jitter SSE token streaming, and raise socket buffers
+    /usr/sbin/sysctl -w net.inet.tcp.delayed_ack=0 2>/dev/null || true
+    /usr/sbin/sysctl -w net.inet.tcp.sendspace=262144 2>/dev/null || true
+    /usr/sbin/sysctl -w net.inet.tcp.recvspace=262144 2>/dev/null || true
+
+    # 5. Developer Tools: Authorize debuggers/profilers and add user to _developer group without GUI prompts
     /usr/sbin/DevToolsSecurity -enable || true
     /usr/sbin/dseditgroup -o edit -a "${user}" -t user _developer 2>/dev/null || true
 
-    # 4. VRAM Allocation Ceiling: Raise Metal allocation limit to 95% of RAM immediately
+    # 5. VRAM Allocation Ceiling: Raise Metal allocation limit to 95% of RAM immediately
     mem_bytes=$(/usr/sbin/sysctl -n hw.memsize)
     wired_limit_mb=$(( (mem_bytes - (mem_bytes / 20)) / 1048576 ))
 
@@ -339,4 +456,5 @@ in
     # Turn off automatic background software update downloads into RAM/disk cache
     /usr/sbin/softwareupdate --schedule off 2>/dev/null || true
   '';
+  };
 }

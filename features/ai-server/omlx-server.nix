@@ -46,6 +46,44 @@ let
     echo "Ready: $target is loaded in unified memory."
   '';
 
+  pullScript = pkgs.writeShellScriptBin "omlx-pull" ''
+    set -euo pipefail
+    target="''${1:-}"
+    export HF_HUB_DISABLE_XET=1
+
+    if [ -n "$target" ]; then
+      echo "Downloading $target into ${modelsDir}..."
+      ${omlxPython} -c "
+import huggingface_hub, sys
+repo = sys.argv[1]
+name = repo.split('/')[-1]
+dest = f'${modelsDir}/{name}'
+print(f'Downloading {repo} -> {dest}...')
+huggingface_hub.snapshot_download(repo_id=repo, local_dir=dest, max_workers=8)
+print('Done.')
+" "$target"
+    else
+      echo "Synchronizing declared models into ${modelsDir}..."
+      for model in ${lib.concatStringsSep " " cfg.models}; do
+        name="$(basename "$model")"
+        if [ ! -d "${modelsDir}/$name" ]; then
+          echo "Model $name not found locally; downloading $model..."
+          ${omlxPython} -c "
+import huggingface_hub, sys
+repo = sys.argv[1]
+name = repo.split('/')[-1]
+dest = f'${modelsDir}/{name}'
+print(f'Downloading {repo} -> {dest}...')
+huggingface_hub.snapshot_download(repo_id=repo, local_dir=dest, max_workers=8)
+print('Done.')
+" "$model"
+        else
+          echo "Model $name is already present."
+        fi
+      done
+    fi
+  '';
+
   omlxPython = "/opt/homebrew/opt/omlx/libexec/bin/python";
   proxyCfg = cfg.voicePriorityProxy;
   omlxHost = if proxyCfg.enable then "127.0.0.1" else aiCfg.host;
@@ -353,18 +391,20 @@ in
       }
     ];
 
-    # Server-only: native Metal kernels (Qwen3.5/3.6 fall back to slow generic paths without them).
+    # Server-only: native Metal kernels (Qwen3.5/3.6/4 fall back to slow generic paths without them)
+    # and xgrammar for Qwen4 tokenizer & structured output.
     # Needs full Xcode with the Metal toolchain; the workstation's plain install in features/omlx.nix does not.
     homebrew.brews = [
       {
         name = "jundot/omlx/omlx";
-        args = [ "with-custom-kernel" ];
+        args = [ "with-custom-kernel" "with-grammar" ];
       }
     ];
 
     environment.systemPackages = [
       tokenScript
       switchScript
+      pullScript
     ] ++ lib.optional proxyCfg.enable omlxProxy;
 
     launchd.daemons.omlx-proxy = lib.mkIf proxyCfg.enable {
@@ -387,7 +427,8 @@ in
     launchd.daemons.omlx = {
       serviceConfig = {
         Label = "ai.omlx.server";
-        UserName = user;
+        # Omit UserName so the daemon runs as root, bypassing macOS TCC Removable Volume
+        # restrictions when no graphical user is logged in via Screen Sharing.
         ProgramArguments = [
           "/bin/sh"
           "-c"
@@ -416,6 +457,7 @@ in
           OMLX_HEADLESS = "1";
           HOME = "/Users/${user}";
           PATH = daemonPath;
+          HF_HUB_DISABLE_XET = "1";
         };
       };
     };
@@ -443,13 +485,21 @@ in
       rm -f "$(/usr/bin/getconf DARWIN_USER_TEMP_DIR 2>/dev/null)xcrun_db" /private/var/tmp/xcrun_db 2>/dev/null || true
       if [ -d /Applications/Xcode.app ] && sudo -u ${user} -H env DEVELOPER_DIR=${xcodeDir} /usr/bin/xcrun metal --version >/dev/null 2>&1 \
         && [ -f /opt/homebrew/opt/omlx/INSTALL_RECEIPT.json ] \
-        && ! ${pkgs.jq}/bin/jq -e '.used_options | index("--with-custom-kernel")' /opt/homebrew/opt/omlx/INSTALL_RECEIPT.json >/dev/null 2>&1; then
-        echo >&2 "Rebuilding oMLX with native custom kernels (takes a few minutes)..."
-        sudo -u ${user} -H env DEVELOPER_DIR=${xcodeDir} HOMEBREW_NO_AUTO_UPDATE=1 /opt/homebrew/bin/brew reinstall jundot/omlx/omlx --with-custom-kernel \
+        && (! ${pkgs.jq}/bin/jq -e '.used_options | index("--with-custom-kernel")' /opt/homebrew/opt/omlx/INSTALL_RECEIPT.json >/dev/null 2>&1 \
+            || ! ${pkgs.jq}/bin/jq -e '.used_options | index("--with-grammar")' /opt/homebrew/opt/omlx/INSTALL_RECEIPT.json >/dev/null 2>&1); then
+        echo >&2 "Rebuilding oMLX with native custom kernels and grammar support (takes a few minutes)..."
+        sudo -u ${user} -H env DEVELOPER_DIR=${xcodeDir} HOMEBREW_NO_AUTO_UPDATE=1 /opt/homebrew/bin/brew reinstall jundot/omlx/omlx --with-custom-kernel --with-grammar \
           || echo >&2 "warning: oMLX custom-kernel rebuild failed; keeping the existing install"
       else
         echo >&2 "oMLX custom-kernel rebuild skipped (Xcode/Metal compiler missing, or kernels already built)"
       fi
+
+      # Ensure xgrammar is installed in the oMLX venv (required for Qwen4 tokenizer & structured output)
+      if [ -x /opt/homebrew/opt/omlx/libexec/bin/pip ] && ! /opt/homebrew/opt/omlx/libexec/bin/python -c 'import xgrammar' >/dev/null 2>&1; then
+        echo >&2 "Installing xgrammar in oMLX venv for Qwen4 support..."
+        sudo -u ${user} -H env HF_HUB_DISABLE_XET=1 /opt/homebrew/opt/omlx/libexec/bin/pip install xgrammar || echo >&2 "warning: xgrammar install failed"
+      fi
+
       mkdir -p /var/lib/omlx
       chown -R ${user}:staff /var/lib/omlx
       chmod 700 /var/lib/omlx

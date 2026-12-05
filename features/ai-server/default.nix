@@ -16,6 +16,7 @@ let
 
   syncScript = pkgs.writeShellScriptBin "sync-ai-models" ''
     set -euo pipefail
+    export HF_HUB_DISABLE_XET=1
 
     STORAGE_DIR="${aiCfg.storageDir}"
     MODELS_DIR="${modelsDir}"

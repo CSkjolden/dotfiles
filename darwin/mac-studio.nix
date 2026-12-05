@@ -392,17 +392,16 @@ in
     /usr/sbin/systemsetup -setremotelogin on || true
 
     # 3. Radio Power Control:
-    if [ "${if radioCfg.wifi.enable then "1" else "0"}" = "1" ]; then
+    ${if radioCfg.wifi.enable then ''
       /usr/sbin/networksetup -setairportpower en1 on 2>/dev/null || true
-    else
+    '' else ''
       /usr/sbin/networksetup -setairportpower en1 off 2>/dev/null || true
-    fi
-
-    if [ "${if radioCfg.bluetooth.enable then "1" else "0"}" = "1" ]; then
+    ''}
+    ${if radioCfg.bluetooth.enable then ''
       ${pkgs.blueutil}/bin/blueutil -p 1 2>/dev/null || true
-    else
+    '' else ''
       ${pkgs.blueutil}/bin/blueutil -p 0 2>/dev/null || true
-    fi
+    ''}
 
     # 4. Network Tuning: Disable TCP delayed ACK for zero-jitter SSE token streaming, and raise socket buffers
     /usr/sbin/sysctl -w net.inet.tcp.delayed_ack=0 2>/dev/null || true
